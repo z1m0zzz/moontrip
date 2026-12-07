@@ -1,0 +1,81 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>晴雨行程 · MoonTrip</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172e2e;background:#f6f6ef;font:16px/1.65 system-ui,sans-serif}header{background:#153e40;color:white;padding:2.5rem max(5vw,1rem)}header small{color:#b4dcd0;letter-spacing:.12em}h1{font:600 clamp(2.3rem,5vw,4rem)/1.15 Georgia,serif;margin:.5rem 0}h2{font-size:1.25rem;margin:0 0 .8rem}h3{font-size:1rem;margin:1.2rem 0 .25rem}p{margin:.4rem 0}.wrap{max-width:1100px;margin:1.5rem auto;padding:0 1rem;display:grid;grid-template-columns:1fr 1.2fr;gap:1rem;align-items:start}section{border:1px solid #cddad1;border-radius:15px;background:#fff;padding:1.4rem}.pair{display:flex;gap:1rem;flex-wrap:wrap}.pair label{flex:1}input,textarea,button{font:inherit}input[type=time],input[type=text],textarea{display:block;width:100%;border:1px solid #b6c9be;padding:.45rem;border-radius:5px}input[type=checkbox]{accent-color:#1b6656}button{background:#175e51;color:white;border:none;border-radius:7px;padding:.45rem .9rem;cursor:pointer;margin-top:.4rem}button:disabled{opacity:.5}details{margin-top:1rem;border-top:1px solid #ddd;padding-top:.8rem}summary{cursor:pointer;font-weight:bold}.hint,small{color:#496562}.stop{display:grid;grid-template-columns:7.4rem 1fr;padding:.65rem 0;border-bottom:1px solid #dfebe4}time{font-variant-numeric:tabular-nums;color:#166054;font-weight:bold}.place{display:block;margin:.35rem 0}.note{background:#edf6ef;padding:.6rem .8rem;border-radius:5px}#error{color:#84391d}textarea{min-height:4rem}@media(max-width:720px){.wrap{grid-template-columns:1fr}header{padding:1.3rem 1rem}}
+</style><header><small>MOONTRIP · 城市一日游</small><h1>晴雨行程</h1><p>把想去的地方排进一天，给返程留出时间。</p></header>
+<main class="wrap"><section><h2>安排这一天</h2><p class="hint">广州示例 · 开放时间与交通耗时为演示设定。</p>
+<div class="pair"><label>出发时间<input id="start" type="time" value="09:00"></label><label>最晚到站<input id="end" type="time" value="17:00"></label></div>
+<h3>想去的地方</h3><div id="places"></div><label class="place"><input id="rain" type="checkbox"> 下雨，跳过户外活动</label>
+<details><summary>用一句话调整（可选 AI）</summary><p class="hint">使用本机 Ollama 服务。只向本机发送这段文字、候选地点和当前设置。</p><label>本机已安装的模型<input id="model" type="text" value="qwen2.5:3b"></label><label>调整要求<textarea id="wish" placeholder="下午一点才出发，下雨，只去博物馆和美术馆。"></textarea></label><button id="ai">用本机模型调整</button><p id="message" role="status"></p></details>
+</section><section aria-live="polite"><h2>当天行程</h2><p id="error"></p><div id="route"></div><div id="omitted"></div></section></main>
+<script>
+const stops=[
+ {n:'越秀公园',open:480,close:1080,d:60,out:true},
+ {n:'广东省博物馆',open:540,close:990,d:90,out:false},
+ {n:'街区午餐',open:690,close:840,d:50,out:false},
+ {n:'江畔散步',open:480,close:1080,d:55,out:true},
+ {n:'美术馆',open:600,close:990,d:75,out:false}
+];
+// Matrix order: five stops, departure hotel, return station.
+const travel=[[0,40,20,25,35,15,40],[40,0,15,20,25,35,35],[20,15,0,15,25,20,30],
+[25,20,15,0,15,25,35],[35,25,25,15,0,30,40],[15,35,20,25,30,0,25],[40,35,30,35,40,25,0]];
+const hotel=5, station=6;
+function solve(start,end,chosen,rain){
+ let best=null;
+ function visit(pos,now,path,driving){
+  const finish=now+travel[pos][station], total=driving+travel[pos][station];
+  if(finish<=end && (!best || path.length>best.path.length ||
+    (path.length===best.path.length && (total<best.total || (total===best.total && finish<best.finish)))))
+   best={path:[...path],total,finish};
+  for(const id of chosen){
+   const s=stops[id];
+   if((rain&&s.out)||path.some(v=>v.id===id))continue;
+   const arrival=now+travel[pos][id], at=Math.max(arrival,s.open), leave=at+s.d;
+   if(leave>s.close||leave>end)continue;
+   path.push({id,at,leave,wait:at-arrival,ride:travel[pos][id]});
+   visit(id,leave,path,driving+travel[pos][id]);path.pop();
+  }
+ }
+ visit(hotel,start,[],0);
+ return best;
+}
+const fmt=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
+function minutes(s){if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(s))return NaN;return Number(s.slice(0,2))*60+Number(s.slice(3));}
+function valid(x){return x&&typeof x.rain==='boolean'&&Array.isArray(x.places)&&x.places.every(n=>stops.some(s=>s.n===n))&&Number.isFinite(minutes(x.start))&&Number.isFinite(minutes(x.end))&&minutes(x.start)<minutes(x.end);}
+const el=id=>document.getElementById(id);
+function render(){
+ const start=minutes(el('start').value),end=minutes(el('end').value), rain=el('rain').checked;
+ const chosen=stops.map((s,i)=>i).filter(i=>el('p'+i).checked);
+ el('error').textContent='';el('route').innerHTML='';el('omitted').innerHTML='';
+ if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end){el('error').textContent='请选择同一天内、晚于出发时间的到站期限。';return;}
+ const b=solve(start,end,chosen,rain);
+ if(!b){el('error').textContent='即使从酒店直接去车站也赶不上。请提前出发或延后到站时间。';return;}
+ let rows='<div class="stop"><time>'+fmt(start)+'</time><div>从酒店出发</div></div>';
+ for(const p of b.path){rows+='<div class="stop"><time>'+fmt(p.at)+'–'+fmt(p.leave)+'</time><div><b>'+stops[p.id].n+'</b><br><small>前往此地 '+p.ride+' 分钟'+(p.wait?'，开门前等候 '+p.wait+' 分钟':'')+'</small></div></div>';}
+ rows+='<div class="stop"><time>'+fmt(b.finish)+'</time><div>抵达返程车站</div></div>';
+ el('route').innerHTML='<p class="note">安排 '+b.path.length+' 站 · 交通 '+b.total+' 分钟 · 距到站期限余 '+(end-b.finish)+' 分钟</p>'+rows;
+ const missed=chosen.filter(id=>!b.path.some(p=>p.id===id));
+ if(missed.length)el('omitted').innerHTML='<h3>这次未排入</h3>'+missed.map(id=>'<div>'+stops[id].n+' · '+(rain&&stops[id].out?'按雨天设置跳过户外':solve(start,end,[id],rain)?.path.length?'在本次优先多去地点、再少花交通时间的组合中未入选':'单独前往也无法同时满足开放时间和到站期限')+'</div>').join('');
+}
+function init(){
+ el('places').innerHTML=stops.map((s,i)=>'<label class="place"><input type="checkbox" id="p'+i+'" checked> '+s.n+' <small>· '+s.d+' 分钟 · '+(s.out?'户外':'室内')+'</small></label>').join('');
+ document.querySelectorAll('input[type=time],input[type=checkbox]').forEach(e=>e.onchange=render);
+ el('ai').onclick=async()=>{
+  const msg=el('message'),btn=el('ai'),wish=el('wish').value.trim(),model=el('model').value.trim();
+  if(!wish||!model){msg.textContent='请填写模型名称和调整要求。';return;}
+  const current=()=>({start:el('start').value,end:el('end').value,rain:el('rain').checked,places:stops.filter((_,i)=>el('p'+i).checked).map(s=>s.n)});
+  const prior=JSON.stringify(current());btn.disabled=true;msg.textContent='正在解析…';
+  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),60000);
+  try{
+   const r=await fetch('http://localhost:11434/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:ctrl.signal,body:JSON.stringify({model,stream:false,format:'json',messages:[
+    {role:'system',content:'从旅行请求提取完整设置。只输出 JSON 对象 {start:"HH:MM",end:"HH:MM",rain:boolean,places:string[]}。只能选择候选地点，未提到的字段保留原设置。如果要求超出可表达范围，输出 {"unsupported":true}。'},
+    {role:'user',content:JSON.stringify({current:JSON.parse(prior),candidates:stops.map(s=>s.n),request:wish})}]})});
+   if(!r.ok)throw Error();const x=JSON.parse((await r.json()).message.content);
+   if(!valid(x)){msg.textContent='模型没有给出可用设置。可以改写要求，或直接使用上方控件。';return;}
+   if(JSON.stringify(current())!==prior){msg.textContent='设置已手动修改。请按当前条件重新解析。';return;}
+   el('start').value=x.start;el('end').value=x.end;el('rain').checked=x.rain;stops.forEach((s,i)=>el('p'+i).checked=x.places.includes(s.n));render();msg.textContent='已按模型建议更新。可在上方核对和调整。';
+  }catch(e){msg.textContent='本机模型未能响应。请检查 Ollama 服务、模型名称和页面来源权限，或使用手动控件。';}
+  finally{clearTimeout(timer);btn.disabled=false;}
+ };render();
+}
+if(typeof document!=='undefined')init();
+</script></html>
